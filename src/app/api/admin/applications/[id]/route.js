@@ -4,14 +4,15 @@ import { requireModule } from "../../../../../lib/requireAdmin";
 import { deleteRawFile } from "../../../../../lib/cloudinary";
 import { sendApplicationRejectedEmail } from "../../../../../lib/sendApplicationEmails";
 import { isAdminSession } from "../../../../../lib/permissions";
-import { STATUS_REASON_LIMIT, needsReason } from "../../../../../lib/applicationStatus";
-
-const STATUS_LABELS = {
-  reviewed: "Reviewed",
-  next_step: "Next step",
-  on_hold: "On hold",
-  marked_for_rejection: "Marked for rejection",
-};
+import {
+  REJECTION_REASON_VALUES,
+  STATUS_REASON_LIMIT,
+  STATUS_VALUES,
+  needsReason,
+  needsReasonCode,
+  statusLabel,
+} from "../../../../../lib/applicationStatus";
+import { logApplicationEvent } from "../../../../../lib/applicationHistory";
 
 export async function PATCH(req, { params }) {
   const { error, session } = await requireModule("applications");
@@ -19,16 +20,7 @@ export async function PATCH(req, { params }) {
 
   const { id } = await params;
   const body = await req.json();
-  const allowed = [
-    "new",
-    "reviewed",
-    "next_step",
-    "shortlisted",
-    "on_hold",
-    "marked_for_rejection",
-    "rejected",
-    "selected",
-  ];
+  const allowed = STATUS_VALUES;
   const data = {};
 
   if (body.status !== undefined) {
@@ -47,8 +39,9 @@ export async function PATCH(req, { params }) {
     }
     data.status = body.status;
   }
-  const reasonGiven = body.statusReason !== undefined;
-  const reason = reasonGiven ? String(body.statusReason || "").trim().slice(0, STATUS_REASON_LIMIT) : "";
+  const reasonGiven = body.statusReason !== undefined || body.statusReasonCode !== undefined;
+  const reason = String(body.statusReason || "").trim().slice(0, STATUS_REASON_LIMIT);
+  const reasonCode = typeof body.statusReasonCode === "string" ? body.statusReasonCode : "";
 
   if (body.referralSource !== undefined) {
     const value = String(body.referralSource || "").trim();
@@ -68,21 +61,28 @@ export async function PATCH(req, { params }) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
-    // Reviewed / On hold / Marked for rejection need a reason
+    // Notes (Reviewed, Further evaluation, On hold) and reason + remarks
+    // (Duplication, Marked for rejection, Rejected) are required
     const nextStatus = data.status ?? existing.status;
     if (needsReason(nextStatus) && (nextStatus !== existing.status || reasonGiven)) {
+      const label = statusLabel(nextStatus);
+      if (needsReasonCode(nextStatus) && !REJECTION_REASON_VALUES.includes(reasonCode)) {
+        return NextResponse.json({ error: `Please choose a reason for “${label}”.` }, { status: 400 });
+      }
       if (!reason) {
         return NextResponse.json(
           {
-            error:
-              nextStatus === "next_step"
-                ? "Please write the next step for HR."
-                : `Please give a reason for “${STATUS_LABELS[nextStatus]}”.`,
+            error: needsReasonCode(nextStatus)
+              ? `Please add remarks for “${label}”.`
+              : nextStatus === "further_evaluation"
+                ? "Please write what should happen next."
+                : `Please add a note for “${label}”.`,
           },
           { status: 400 },
         );
       }
       data.statusReason = reason;
+      data.statusReasonCode = needsReasonCode(nextStatus) ? reasonCode : null;
       data.statusReasonBy = session?.user?.name || session?.user?.email || null;
       data.statusReasonAt = new Date();
     }
@@ -124,6 +124,18 @@ export async function PATCH(req, { params }) {
       where: { id },
       data,
     });
+
+    if (application.status !== existing.status || "statusReason" in data) {
+      await logApplicationEvent({
+        applicationId: id,
+        type: "status",
+        from: existing.status,
+        to: application.status,
+        reasonCode: data.statusReasonCode,
+        remarks: data.statusReason,
+        session,
+      });
+    }
 
     const becameRejected =
       data.status === "rejected" &&

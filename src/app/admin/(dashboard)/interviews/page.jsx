@@ -35,8 +35,8 @@ const TABS = [
   { value: "upcoming", label: "Upcoming" },
   { value: "in_progress", label: "In progress" },
   { value: "not_scheduled", label: "Not scheduled" },
-  { value: "hired", label: "Hired" },
-  { value: "rejected", label: "Rejected" },
+  { value: "hired", label: "Selected" },
+  { value: "rejected", label: "Rejected / withdrawn" },
   { value: "all", label: "All" },
 ];
 

@@ -24,7 +24,9 @@ import AvailabilityAssist from "./AvailabilityAssist";
 import {
   INTERVIEW_MODES,
   LEVEL_TITLE_SUGGESTIONS,
+  RESCHEDULE_REASONS,
   fromLocalInput,
+  roundTypeMeta,
   toLocalInput,
 } from "../../../../lib/interviews";
 import { brandButtonSx, BRAND } from "../../../../lib/brand";
@@ -45,6 +47,7 @@ export default function RoundDialog({
   open,
   level,
   round, // existing round when editing
+  roundType, // new round: tech_1 | tech_2 | management
   candidateName, // optional: shown under the title
   interviewers,
   onInterviewerCreated,
@@ -57,6 +60,13 @@ export default function RoundDialog({
   const [checklistText, setChecklistText] = useState("");
   const [manualTime, setManualTime] = useState(false);
   const [sendEmails, setSendEmails] = useState(true);
+  const [rescheduleReason, setRescheduleReason] = useState("");
+  const [rescheduleRemarks, setRescheduleRemarks] = useState("");
+  const [rescheduleError, setRescheduleError] = useState("");
+
+  const typeMeta = roundTypeMeta(round ? round.roundType : roundType);
+  const offlineOnly = Boolean(typeMeta?.offlineOnly);
+  const roundName = typeMeta?.label || `Level ${level}`;
 
   function addChecklistItem() {
     const text = checklistText.replace(/\s+/g, " ").trim();
@@ -80,13 +90,20 @@ export default function RoundDialog({
             notes: round.notes || "",
             checklist: [],
           }
-        : empty,
+        : { ...empty, mode: offlineOnly ? "in_person" : "online" },
     );
     setChecklistText("");
     setManualTime(false);
+    setRescheduleReason("");
+    setRescheduleRemarks("");
+    setRescheduleError("");
     // new level: email by default; editing: only if asked
     setSendEmails(!round);
-  }, [open, round]);
+  }, [open, round, offlineOnly]);
+
+  // Changing the date of an interview that already had one = rescheduling (reason required)
+  const originalAt = round ? toLocalInput(round.scheduledAt) : "";
+  const rescheduling = Boolean(round && originalAt && form.scheduledAt !== originalAt);
 
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -96,11 +113,24 @@ export default function RoundDialog({
       setError("Choose at least one interviewer");
       return;
     }
+    if (rescheduling) {
+      if (!rescheduleReason) {
+        setRescheduleError("Choose a reason for rescheduling");
+        return;
+      }
+      if (rescheduleReason === "other" && !rescheduleRemarks.trim()) {
+        setRescheduleError("Add remarks for “Other”");
+        return;
+      }
+    }
     setSaving(true);
     const pending = checklistText.trim() ? [...form.checklist, checklistText.trim()] : form.checklist;
     const { checklist, ...rest } = form;
     const ok = await onSubmit({
       ...rest,
+      ...(offlineOnly ? { mode: "in_person", meetingLink: "" } : {}),
+      ...(round ? {} : { roundType }),
+      ...(rescheduling ? { rescheduleReason, rescheduleRemarks: rescheduleRemarks.trim() } : {}),
       scheduledAt: fromLocalInput(form.scheduledAt),
       // only sent for a new level; an existing level's checklist is edited on its card
       ...(round ? {} : { checklist: pending }),
@@ -121,7 +151,7 @@ export default function RoundDialog({
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
       <Box component="form" onSubmit={handleSubmit}>
         <DialogTitle sx={{ fontWeight: 800 }}>
-          {round ? `Edit Level ${level}` : `Schedule Level ${level}`}
+          {round ? `Edit ${roundName}` : `Schedule ${roundName}`}
           {candidateName ? (
             <Typography component="span" sx={{ display: "block", fontSize: "0.85rem", fontWeight: 500, color: "#6b7280", mt: 0.25 }}>
               {candidateName}
@@ -130,6 +160,7 @@ export default function RoundDialog({
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2.25} sx={{ pt: 1 }}>
+            {!typeMeta ? (
             <Box>
               <TextField
                 label="Level name (optional)"
@@ -155,6 +186,7 @@ export default function RoundDialog({
                 ))}
               </Stack>
             </Box>
+            ) : null}
 
             <InterviewerPicker
               interviewers={interviewers}
@@ -213,12 +245,59 @@ export default function RoundDialog({
               </Typography>
             )}
 
+            {rescheduling ? (
+              <Box sx={{ p: 1.5, borderRadius: 2, border: "1px solid #FCD34D", bgcolor: "#FFFBEB" }}>
+                <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", color: "#92400E", mb: 1.25 }}>
+                  Rescheduling this interview. The original time stays in its history.
+                </Typography>
+                <Stack spacing={1.5}>
+                  <TextField
+                    select
+                    required
+                    size="small"
+                    label="Reason for rescheduling"
+                    value={rescheduleReason}
+                    onChange={(e) => {
+                      setRescheduleReason(e.target.value);
+                      setRescheduleError("");
+                    }}
+                    error={Boolean(rescheduleError) && !rescheduleReason}
+                    sx={{ bgcolor: "#fff" }}
+                  >
+                    {RESCHEDULE_REASONS.map((r) => (
+                      <MenuItem key={r.value} value={r.value}>
+                        {r.label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    size="small"
+                    label={rescheduleReason === "other" ? "Remarks (required)" : "Remarks (optional)"}
+                    multiline
+                    minRows={2}
+                    value={rescheduleRemarks}
+                    onChange={(e) => {
+                      setRescheduleRemarks(e.target.value);
+                      setRescheduleError("");
+                    }}
+                    inputProps={{ maxLength: 1000 }}
+                    sx={{ bgcolor: "#fff" }}
+                  />
+                  {rescheduleError ? (
+                    <Typography sx={{ fontSize: "0.78rem", color: "#b91c1c", fontWeight: 600 }}>{rescheduleError}</Typography>
+                  ) : null}
+                </Stack>
+              </Box>
+            ) : null}
+
             <TextField
               select
               label="Mode"
               fullWidth
               value={form.mode}
               onChange={(e) => set("mode", e.target.value)}
+              disabled={offlineOnly}
+              helperText={offlineOnly ? "Technical Round 2 is always offline (in person at the office)." : undefined}
             >
               {INTERVIEW_MODES.map((m) => (
                 <MenuItem key={m.value} value={m.value}>
@@ -239,7 +318,8 @@ export default function RoundDialog({
             ) : null}
 
             <TextField
-              label={locationLabel}
+              label={offlineOnly ? "Office location" : locationLabel}
+              required={offlineOnly}
               fullWidth
               value={form.location}
               onChange={(e) => set("location", e.target.value)}
@@ -359,7 +439,7 @@ export default function RoundDialog({
             Cancel
           </Button>
           <Button type="submit" variant="contained" disableElevation disabled={saving} sx={{ ...brandButtonSx, fontWeight: 700, px: 2.5 }}>
-            {saving ? "Saving..." : round ? "Save changes" : `Schedule Level ${level}`}
+            {saving ? "Saving..." : round ? "Save changes" : `Schedule ${roundName}`}
           </Button>
         </DialogActions>
       </Box>

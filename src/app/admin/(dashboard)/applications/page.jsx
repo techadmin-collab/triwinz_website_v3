@@ -35,15 +35,25 @@ import InboxOutlinedIcon from "@mui/icons-material/InboxOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
-import EventAvailableOutlinedIcon from "@mui/icons-material/EventAvailableOutlined";
+import PhoneInTalkOutlinedIcon from "@mui/icons-material/PhoneInTalkOutlined";
+import Link from "next/link";
 import { toast } from "react-hot-toast";
 import ConfirmDeleteDialog from "../../components/ConfirmDeleteDialog";
 import ApplicationEditDialog from "../../components/ApplicationEditDialog";
 import ResumePreviewDialog from "../../components/ResumePreviewDialog";
-import RoundDialog from "../../components/interviews/RoundDialog";
+import ApplicationHistoryDialog from "../../components/ApplicationHistoryDialog";
+import PipelineStrip from "../../components/PipelineStrip";
+import { PIPELINE_STAGES, PIPELINE_STATES, stageLabel } from "../../../../lib/pipeline";
+import HistoryIcon from "@mui/icons-material/History";
 import AdminPageHeader from "../../components/AdminPageHeader";
 import { BRAND } from "../../../../lib/brand";
-import { needsReason } from "../../../../lib/applicationStatus";
+import {
+  APPLICATION_STATUSES as CV_STATUSES,
+  defaultReasonCode,
+  needsReason,
+  needsReasonCode,
+  reasonCodeLabel,
+} from "../../../../lib/applicationStatus";
 import { truncateText } from "../../../../lib/resumeFile";
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20];
@@ -69,16 +79,7 @@ const dataTextSx = {
   color: "#374151",
 };
 
-const APPLICATION_STATUSES = [
-  { value: "new", label: "New" },
-  { value: "reviewed", label: "Reviewed" },
-  { value: "next_step", label: "Next step" },
-  { value: "shortlisted", label: "Shortlisted" },
-  { value: "on_hold", label: "On hold" },
-  { value: "marked_for_rejection", label: "Marked for rejection" },
-  { value: "rejected", label: "Rejected" },
-  { value: "selected", label: "Selected" },
-];
+const APPLICATION_STATUSES = CV_STATUSES;
 
 const SORT_OPTIONS = [
   { value: "newest", label: "Newest first" },
@@ -93,16 +94,18 @@ const SORT_OPTIONS = [
 
 // Tabs: the statuses, plus "In interview" (shortlisted with an interview level) and "All"
 const TAB_ORDER = [
+  "",
   "new",
+  "under_review",
+  "reviewed",
+  "further_evaluation",
   "interviewing",
   "shortlisted",
   "on_hold",
-  "reviewed",
-  "next_step",
   "marked_for_rejection",
   "rejected",
+  "withdrawn",
   "selected",
-  "",
 ];
 const STATUS_TABS = TAB_ORDER.map((value) =>
   value === "interviewing"
@@ -118,11 +121,15 @@ function tabFromParam(value) {
   return STATUS_TABS.some((item) => item.value && item.value === value) ? value : "new";
 }
 
+const PIPELINE_VIEWS = [...PIPELINE_STAGES, ...PIPELINE_STATES].map((s) => s.key);
+const stageFromParam = (value) => (PIPELINE_VIEWS.includes(value) ? value : "");
+
 function StatusReason({ row }) {
-  if (!needsReason(row.status) || !row.statusReason) return null;
+  if (!needsReason(normalizeStatus(row.status)) || !row.statusReason) return null;
   const by = row.statusReasonBy ? ` (${row.statusReasonBy})` : "";
+  const code = row.statusReasonCode ? `${reasonCodeLabel(row.statusReasonCode)} · ` : "";
   return (
-    <Tooltip title={`${row.statusReason}${by}`}>
+    <Tooltip title={`${code}${row.statusReason}${by}`}>
       <Typography
         sx={{
           mt: 0.25,
@@ -134,6 +141,7 @@ function StatusReason({ row }) {
           whiteSpace: "nowrap",
         }}
       >
+        {code}
         {row.statusReason}
       </Typography>
     </Tooltip>
@@ -142,6 +150,8 @@ function StatusReason({ row }) {
 
 function normalizeStatus(status) {
   if (status === "archived") return "rejected";
+  if (status === "next_step") return "further_evaluation"; // older records
+  if (status === "duplication") return "rejected"; // older records (status removed)
   return APPLICATION_STATUSES.some((item) => item.value === status)
     ? status
     : "new";
@@ -171,6 +181,7 @@ export default function AdminApplicationsPage() {
   const [editStatusValue, setEditStatusValue] = useState("new");
   const [savingApplication, setSavingApplication] = useState(false);
   const [editReasonValue, setEditReasonValue] = useState("");
+  const [editReasonCode, setEditReasonCode] = useState("");
   const [canReject, setCanReject] = useState(false); // admins only
   const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
@@ -179,15 +190,16 @@ export default function AdminApplicationsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [newCount, setNewCount] = useState(0);
   const [statusCounts, setStatusCounts] = useState({});
-  const [scheduleFor, setScheduleFor] = useState(null); // application to schedule Level 1 for
-  const [interviewers, setInterviewers] = useState(null); // loaded the first time it's needed
-  const [openingSchedule, setOpeningSchedule] = useState(null);
+  const [pipelineCounts, setPipelineCounts] = useState({});
+  const [stageFilter, setStageFilter] = useState(stageFromParam(searchParams.get("stage") || ""));
+  const [historyFor, setHistoryFor] = useState(null); // application whose history is open
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(0);
   const [jobOptions, setJobOptions] = useState([]);
   const [referralSourceOptions, setReferralSourceOptions] = useState([]);
   const [statusFilter, setStatusFilter] = useState(
-    tabFromParam(initialStatus),
+    // opening a pipeline stage shows every status in it
+    searchParams.get("stage") && !initialStatus ? "" : tabFromParam(initialStatus),
   );
   const [jobFilter, setJobFilter] = useState(initialJobSlug);
   const [referralSourceFilter, setReferralSourceFilter] = useState("");
@@ -208,7 +220,9 @@ export default function AdminApplicationsPage() {
   useEffect(() => {
     const nextStatus = searchParams.get("status") || "";
     const nextJobSlug = searchParams.get("jobSlug") || "";
-    setStatusFilter(tabFromParam(nextStatus));
+    const nextStage = stageFromParam(searchParams.get("stage") || "");
+    setStageFilter(nextStage);
+    setStatusFilter(nextStage && !nextStatus ? "" : tabFromParam(nextStatus));
     setJobFilter(nextJobSlug);
     setPage(1);
   }, [searchParams]);
@@ -228,6 +242,7 @@ export default function AdminApplicationsPage() {
       page: String(pageToLoad),
       pageSize: String(size),
     });
+    if (stageFilter) params.set("stage", stageFilter);
     if (statusFilter) params.set("status", statusFilter);
     if (jobFilter) params.set("jobSlug", jobFilter);
     if (referralSourceFilter) {
@@ -251,6 +266,7 @@ export default function AdminApplicationsPage() {
     setTotalPages(data.totalPages || 1);
     setNewCount(data.newCount || 0);
     setStatusCounts(data.statusCounts || {});
+    setPipelineCounts(data.pipelineCounts || {});
     setFrom(data.from || 0);
     setTo(data.to || 0);
     setJobOptions(data.jobOptions || []);
@@ -262,6 +278,7 @@ export default function AdminApplicationsPage() {
   }, [
     page,
     pageSize,
+    stageFilter,
     statusFilter,
     jobFilter,
     referralSourceFilter,
@@ -323,9 +340,11 @@ export default function AdminApplicationsPage() {
       referralSource: row.referralSource || "",
       status: normalizeStatus(row.status),
       statusReason: row.statusReason || "",
+      statusReasonCode: row.statusReasonCode || "",
     });
     setEditReferralValue(row.referralSource || "");
-    setEditReasonValue(needsReason(row.status) ? row.statusReason || "" : "");
+    setEditReasonValue(needsReason(normalizeStatus(row.status)) ? row.statusReason || "" : "");
+    setEditReasonCode(needsReasonCode(normalizeStatus(row.status)) ? row.statusReasonCode || "" : "");
     setEditStatusValue(normalizeStatus(row.status));
   }
 
@@ -345,17 +364,28 @@ export default function AdminApplicationsPage() {
       payload.status = nextStatus;
     }
     const reason = editReasonValue.trim();
-    const reasonChanged = reason !== (applicationEdit.statusReason || "").trim();
+    const code = needsReasonCode(nextStatus) ? editReasonCode : "";
+    const reasonChanged =
+      reason !== (applicationEdit.statusReason || "").trim() ||
+      code !== (needsReasonCode(prevStatus) ? applicationEdit.statusReasonCode || "" : "");
     if (needsReason(nextStatus) && (nextStatus !== prevStatus || reasonChanged)) {
+      const label = getStatusLabel(nextStatus);
+      if (needsReasonCode(nextStatus) && !code) {
+        toast.error(`Please choose a reason for “${label}”`);
+        return;
+      }
       if (!reason) {
         toast.error(
-          nextStatus === "next_step"
-            ? "Please write the next step for HR"
-            : `Please give a reason for “${getStatusLabel(nextStatus)}”`,
+          needsReasonCode(nextStatus)
+            ? `Please add remarks for “${label}”`
+            : nextStatus === "further_evaluation"
+              ? "Please write what should happen next"
+              : `Please add a note for “${label}”`,
         );
         return;
       }
       payload.statusReason = reason;
+      if (code) payload.statusReasonCode = code;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -385,13 +415,19 @@ export default function AdminApplicationsPage() {
     }
   }
 
-  async function saveResumeStatus(nextStatus, reason) {
+  async function saveResumeStatus(nextStatus, reason, reasonCode) {
     if (!resumeView?.id) return;
     const res = await fetch(`/api/admin/applications/${resumeView.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        needsReason(nextStatus) ? { status: nextStatus, statusReason: reason } : { status: nextStatus },
+        needsReason(nextStatus)
+          ? {
+              status: nextStatus,
+              statusReason: reason,
+              ...(needsReasonCode(nextStatus) ? { statusReasonCode: reasonCode } : {}),
+            }
+          : { status: nextStatus },
       ),
     });
     if (!res.ok) {
@@ -407,67 +443,6 @@ export default function AdminApplicationsPage() {
         : "Status updated",
     );
     await load(page, pageSize);
-  }
-
-  async function openSchedule(row) {
-    if (interviewers) {
-      setScheduleFor(row);
-      return;
-    }
-    setOpeningSchedule(row.id);
-    try {
-      const res = await fetch("/api/admin/interviewers");
-      const body = await res.json().catch(() => null);
-      if (!res.ok) {
-        toast.error(
-          body?.error ||
-            (res.status === 403
-              ? "You don't have access to Interviews, so you can't schedule interviews."
-              : "Could not load the interview panel"),
-          { duration: 7000 },
-        );
-        return;
-      }
-      setInterviewers(Array.isArray(body) ? body : []);
-      setScheduleFor(row);
-    } finally {
-      setOpeningSchedule(null);
-    }
-  }
-
-  // e.g. "Interview emails sent to the candidate and 2 panel members" / what didn't go out
-  function showEmailSummary(emails) {
-    if (!emails || emails.skipped) return;
-    const panel = emails.panel || [];
-    const sentPanel = panel.filter((p) => p.status === "sent").length;
-    const parts = [];
-    if (emails.candidate === "sent") parts.push("the candidate");
-    if (sentPanel) parts.push(`${sentPanel} panel member${sentPanel === 1 ? "" : "s"}`);
-    if (parts.length) toast.success(`Interview emails sent to ${parts.join(" and ")}`);
-    const problems = [];
-    if (emails.candidate === "failed") problems.push("the candidate (sending failed)");
-    if (emails.candidate === "no_email") problems.push("the candidate (no email address)");
-    panel.filter((p) => p.status === "failed").forEach((p) => problems.push(`${p.name} (sending failed)`));
-    panel.filter((p) => p.status === "no_email").forEach((p) => problems.push(`${p.name} (no email address)`));
-    if (problems.length) toast.error(`Not emailed: ${problems.join(", ")}`, { duration: 9000 });
-  }
-
-  async function submitSchedule(payload) {
-    if (!scheduleFor) return false;
-    const res = await fetch(`/api/admin/interviews/${scheduleFor.id}/rounds`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toast.error(body.error || "Could not schedule the interview");
-      return false;
-    }
-    toast.success(`Level 1 scheduled for ${scheduleFor.fullName}`);
-    showEmailSummary(body.emails);
-    await load(page, pageSize);
-    return true;
   }
 
   async function confirmDelete() {
@@ -492,6 +467,7 @@ export default function AdminApplicationsPage() {
 
   function buildFilterParams() {
     const params = new URLSearchParams();
+    if (stageFilter) params.set("stage", stageFilter);
     if (statusFilter) params.set("status", statusFilter);
     if (jobFilter) params.set("jobSlug", jobFilter);
     if (referralSourceFilter) {
@@ -576,6 +552,16 @@ export default function AdminApplicationsPage() {
             </Button>
           </Stack>
         }
+      />
+
+      <PipelineStrip
+        counts={pipelineCounts}
+        value={stageFilter}
+        onChange={(next) => {
+          setStageFilter(next);
+          setStatusFilter(next ? "" : "new"); // a stage shows all its statuses
+          setPage(1);
+        }}
       />
 
       <Paper
@@ -1008,6 +994,7 @@ export default function AdminApplicationsPage() {
                                 id: row.id,
                                 status: normalizeStatus(row.status),
                                 statusReason: row.statusReason || "",
+                                statusReasonCode: row.statusReasonCode || "",
                                 url: row.resumeUrl,
                                 fileName: row.resumeFileName,
                                 fullName: row.fullName,
@@ -1041,6 +1028,12 @@ export default function AdminApplicationsPage() {
                           {row.inInterview ? "In interview" : getStatusLabel(row.status)}
                         </Typography>
                         <StatusReason row={row} />
+                        {row.stage ? (
+                          <Typography sx={{ mt: 0.25, fontSize: "0.7rem", fontWeight: 700, color: BRAND.primary }}>
+                            {stageLabel(row.stage)}
+                            {row.state && row.state !== "active" ? ` · ${stageLabel(row.state)}` : ""}
+                          </Typography>
+                        ) : null}
                       </TableCell>
                       <TableCell align="right">
                         <Stack
@@ -1052,15 +1045,9 @@ export default function AdminApplicationsPage() {
                           {row.status === "shortlisted" && !row.inInterview ? (
                             <Button
                               size="small"
-                              onClick={() => openSchedule(row)}
-                              disabled={openingSchedule === row.id}
-                              startIcon={
-                                openingSchedule === row.id ? (
-                                  <CircularProgress size={14} sx={{ color: "inherit" }} />
-                                ) : (
-                                  <EventAvailableOutlinedIcon fontSize="small" />
-                                )
-                              }
+                              component={Link}
+                              href={`/admin/interviews/${row.id}`}
+                              startIcon={<PhoneInTalkOutlinedIcon fontSize="small" />}
                               sx={{
                                 textTransform: "none",
                                 fontWeight: 700,
@@ -1069,12 +1056,26 @@ export default function AdminApplicationsPage() {
                                 px: 1.5,
                                 backgroundImage: BRAND.gradient,
                                 "&:hover": { opacity: 0.92 },
-                                "&.Mui-disabled": { color: "#fff", opacity: 0.7 },
                               }}
                             >
-                              Schedule interview
+                              HR screening
                             </Button>
                           ) : null}
+                          <Tooltip title="History">
+                            <IconButton
+                              aria-label="History"
+                              size="small"
+                              onClick={() => setHistoryFor(row)}
+                              sx={{
+                                border: "1px solid #e5e7eb",
+                                borderRadius: 1.5,
+                                color: "#4b5563",
+                                "&:hover": { bgcolor: "#f9fafb" },
+                              }}
+                            >
+                              <HistoryIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
                           <Tooltip title="Edit application">
                             <IconButton
                               aria-label="Edit application"
@@ -1247,24 +1248,27 @@ export default function AdminApplicationsPage() {
         statusOptions={statusOptionsFor(applicationEdit?.status)}
         reason={editReasonValue}
         onReasonChange={setEditReasonValue}
+        reasonCode={editReasonCode}
+        onReasonCodeChange={setEditReasonCode}
         saving={savingApplication}
         onReferralSourceChange={setEditReferralValue}
-        onStatusChange={setEditStatusValue}
+        onStatusChange={(value) => {
+          setEditStatusValue(value);
+          if (!editReasonCode && defaultReasonCode(value)) setEditReasonCode(defaultReasonCode(value));
+        }}
         onClose={() => {
           if (!savingApplication) setApplicationEdit(null);
         }}
         onSave={saveApplicationEdit}
       />
 
-      <RoundDialog
-        open={Boolean(scheduleFor)}
-        level={1}
-        candidateName={scheduleFor ? `${scheduleFor.fullName} · ${scheduleFor.jobTitle}` : ""}
-        interviewers={interviewers || []}
-        onInterviewerCreated={(created) => setInterviewers((prev) => [...(prev || []), created])}
-        onClose={() => setScheduleFor(null)}
-        onSubmit={submitSchedule}
+      <ApplicationHistoryDialog
+        open={Boolean(historyFor)}
+        applicationId={historyFor?.id}
+        title={historyFor ? `${historyFor.fullName} · ${historyFor.jobTitle}` : ""}
+        onClose={() => setHistoryFor(null)}
       />
+
 
       <ResumePreviewDialog
         open={Boolean(resumeView)}

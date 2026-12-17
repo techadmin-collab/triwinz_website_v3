@@ -34,6 +34,7 @@ export async function GET(_req, { params }) {
           id: r.id,
           level: r.level,
           title: r.title,
+          roundType: r.roundType || null,
           status: r.status,
           scheduledAt: r.scheduledAt,
           mode: r.mode,

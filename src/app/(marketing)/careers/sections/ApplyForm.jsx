@@ -63,6 +63,8 @@ export default function ApplyForm({ jobTitle, jobSlug, showHeader = true, onSucc
   const [readingFile, setReadingFile] = useState(false);
   // When the form can't be submitted, offer emailing the resume to HR instead
   const [fallback, setFallback] = useState(null); // { fullName, email, phone } | null
+  // Already applied for this role in the last 3 months: message from the server
+  const [alreadyApplied, setAlreadyApplied] = useState("");
 
   function showHrFallback(formEl) {
     const fd = formEl ? new FormData(formEl) : null;
@@ -95,6 +97,7 @@ export default function ApplyForm({ jobTitle, jobSlug, showHeader = true, onSucc
     const form = e.currentTarget;
     const formData = new FormData(form);
 
+    setAlreadyApplied("");
     setSubmitting(true);
 
     let recaptchaToken;
@@ -146,6 +149,13 @@ export default function ApplyForm({ jobTitle, jobSlug, showHeader = true, onSucc
 
       if (!applyRes.ok) {
         const err = await applyRes.json().catch(() => null);
+        if (err?.code === "ALREADY_APPLIED") {
+          // not a technical problem, so no "email your resume to HR" fallback
+          setAlreadyApplied(err.error);
+          setFallback(null);
+          toast.error(err.error, { duration: 8000 });
+          return;
+        }
         if (!err) {
           // Not our API's JSON (e.g. the hosting platform timed out) — the server couldn't report it itself
           reportClientIssue("job-application", "server_error", `HTTP ${applyRes.status} from the server`);
@@ -410,6 +420,26 @@ export default function ApplyForm({ jobTitle, jobSlug, showHeader = true, onSucc
             />
           </Button>
         </Box>
+
+        {alreadyApplied ? (
+          <Box
+            role="alert"
+            sx={{
+              mb: 2,
+              p: 1.75,
+              borderRadius: 2,
+              border: "1px solid rgba(29, 87, 88, 0.25)",
+              bgcolor: "#F5FCFB",
+            }}
+          >
+            <Typography sx={{ fontWeight: 800, color: "#1D5758", fontSize: "0.92rem", mb: 0.5 }}>
+              You have already applied for this role
+            </Typography>
+            <Typography sx={{ color: "#374151", fontSize: "0.88rem", lineHeight: 1.6 }}>
+              {alreadyApplied}
+            </Typography>
+          </Box>
+        ) : null}
 
         {fallback ? <HrEmailFallback jobTitle={jobTitle} details={fallback} /> : null}
 

@@ -22,7 +22,7 @@ import {
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import PauseCircleOutlineIcon from "@mui/icons-material/PauseCircleOutline";
 import HighlightOffIcon from "@mui/icons-material/HighlightOff";
-import { roundStatusMeta, levelLabel } from "../../../../lib/interviews";
+import { roundStatusMeta, levelLabel, roundTypeOf } from "../../../../lib/interviews";
 import { brandButtonSx } from "../../../../lib/brand";
 
 const OUTCOMES = [
@@ -38,6 +38,7 @@ export default function ResultDialog({ open, round, candidateName, onClose, onSu
   const [feedback, setFeedback] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
   const [saving, setSaving] = useState(false);
+  const isManagement = roundTypeOf(round) === "management";
 
   useEffect(() => {
     if (!open || !round) return;
@@ -62,7 +63,7 @@ export default function ResultDialog({ open, round, candidateName, onClose, onSu
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
       <DialogTitle sx={{ fontWeight: 800, pb: 0.5 }}>
-        Result · {levelLabel(round)}
+        Decision · {levelLabel(round)}
       </DialogTitle>
       <DialogContent>
         <Typography sx={{ color: "#6b7280", fontSize: "0.88rem", mb: 2 }}>
@@ -102,7 +103,7 @@ export default function ResultDialog({ open, round, candidateName, onClose, onSu
                 }}
               >
                 <Icon fontSize="small" />
-                {meta.label}
+                {value === "passed" && isManagement ? "Selected" : meta.label}
               </ToggleButton>
             );
           })}
@@ -126,7 +127,9 @@ export default function ResultDialog({ open, round, candidateName, onClose, onSu
 
         {status === "passed" ? (
           <Alert severity="success" sx={{ mt: 2 }}>
-            You can then schedule the next level, or hire the candidate if this was the last level.
+            {isManagement
+              ? "The candidate will be marked as Selected, and the offer can then be prepared."
+              : "You can then schedule the next round."}
           </Alert>
         ) : null}
         {status === "rejected" ? (
@@ -146,7 +149,7 @@ export default function ResultDialog({ open, round, candidateName, onClose, onSu
           Cancel
         </Button>
         <Button onClick={handleSave} variant="contained" disableElevation disabled={saving} sx={{ ...brandButtonSx, fontWeight: 700, px: 2.5 }}>
-          {saving ? "Saving..." : "Save result"}
+          {saving ? "Saving..." : "Save decision"}
         </Button>
       </DialogActions>
     </Dialog>

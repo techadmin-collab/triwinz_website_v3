@@ -59,6 +59,25 @@ model Job {
   createdAt        DateTime @default(now())
 }
 
+// History of an application (audit trail): status changes, decisions, interview scheduling,
+// rescheduling, results and cancellations, with who did it and when.
+model ApplicationEvent {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  applicationId String   @db.ObjectId
+  type          String   // received | status | interview_scheduled | interview_rescheduled | interview_result | interview_cancelled | interview_deleted | hired
+  fromValue     String?
+  toValue       String?
+  reasonCode    String?
+  remarks       String?
+  detail        String?  // e.g. "Level 2 · Technical"
+  roundId       String?  @db.ObjectId
+  userId        String?
+  userName      String?
+  createdAt     DateTime @default(now())
+
+  @@index([applicationId, createdAt])
+}
+
 model JobApplication {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   jobSlug        String
@@ -72,8 +91,9 @@ model JobApplication {
   resumeUrl                   String
   resumePublicId String?
   resumeFileName String?
-  status         String   @default("new") // new | reviewed | next_step | shortlisted | on_hold | marked_for_rejection | rejected | selected
-  statusReason   String?  // required note for reviewed, next_step, on_hold and marked_for_rejection
+  status         String   @default("new") // CV status: new | under_review | reviewed | further_evaluation | shortlisted | on_hold | marked_for_rejection | rejected | selected | withdrawn
+  statusReason     String?  // note / remarks (required for reviewed, further_evaluation, on_hold, duplication, marked_for_rejection, rejected)
+  statusReasonCode String?  // reason from the list, for duplication / marked_for_rejection / rejected
   statusReasonBy String?  // admin user who gave the reason
   statusReasonAt DateTime?
   hiringTerms    String?  // terms entered when the candidate is hired (Interviews)
@@ -190,6 +210,67 @@ model InterviewerSlot {
 }
 
 // One interview level (round) for a job application: Level 1, Level 2, ...
+// Every change of an interview's date and time (HR requirements: original and revised time,
+// reason, who changed it)
+model InterviewReschedule {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  roundId       String    @db.ObjectId
+  applicationId String    @db.ObjectId
+  fromAt        DateTime?
+  toAt          DateTime?
+  reason        String
+  remarks       String?
+  changedBy     String?
+  createdAt     DateTime  @default(now())
+
+  @@index([roundId])
+  @@index([applicationId])
+}
+
+// Offer & joining: one per application, after the Management Round decision "Selected"
+model JobOffer {
+  id                  String    @id @default(auto()) @map("_id") @db.ObjectId
+  applicationId       String    @unique @db.ObjectId
+  status              String    @default("draft") // draft (waiting for approval) | approved | released | accepted | declined | withdrawn
+  offeredCtc          String?
+  ctcType             String?   // monthly_salary | stipend | annual_ctc
+  remarks             String?
+  preparedBy          String?
+  approvedBy          String?
+  approvedAt          DateTime?
+  releaseDate         DateTime?
+  releasedBy          String?
+  responseDate        DateTime? // acceptance (or decline / withdrawal) date
+  responseRemarks     String?
+  expectedJoiningDate DateTime?
+  actualJoiningDate   DateTime?
+  joiningStatus       String    @default("pending") // pending | joined | dropped_out
+  joiningRemarks      String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+// HR telephonic screening: one per application, done before Technical Round 1
+model HrScreening {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  applicationId      String    @unique @db.ObjectId
+  dateCalled         DateTime?
+  callStatus         String?   // connected | not_reachable | busy | call_back | wrong_number | not_interested
+  screeningDate      DateTime?
+  currentCtc         String?
+  currentCtcType     String?   // monthly_salary | stipend | annual_ctc
+  expectedCtc        String?
+  noticePeriod       String?
+  remarks            String?
+  nextFollowUpDate   DateTime?
+  decision           String    @default("pending") // pending | shortlisted | rejected | on_hold
+  decisionReasonCode String?
+  assignedHr         String?
+  updatedBy          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
 model InterviewRound {
   id               String    @id @default(auto()) @map("_id") @db.ObjectId
   applicationId    String    @db.ObjectId
@@ -203,10 +284,17 @@ model InterviewRound {
   location         String?   // meeting link or address (the address for hybrid levels)
   meetingLink      String?   // Google Meet link for hybrid levels
   notes            String?
-  status           String    @default("scheduled") // scheduled | passed | rejected | on_hold | cancelled
+  status           String    @default("scheduled") // scheduled | passed (= Shortlisted / Selected) | rejected | on_hold | cancelled
+  roundType        String?   // tech_1 | tech_2 | management (older levels: none, read by level number)
   feedback         String?
   rating           Int?      // 1-5
   decidedAt        DateTime?
+  completedAt      DateTime? // interview took place (decision may still be pending)
+  rescheduleCount  Int       @default(0)
+  cancelReason     String?
+  cancelRemarks    String?
+  cancelledAt      DateTime?
+  cancelledBy      String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

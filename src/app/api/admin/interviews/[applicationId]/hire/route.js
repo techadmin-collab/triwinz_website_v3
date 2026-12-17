@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../../../lib/prisma";
 import { requireModule } from "../../../../../../lib/requireAdmin";
-import { OBJECT_ID_RE } from "../../../../../../lib/interviews";
+import { OBJECT_ID_RE, liveRounds, roundTypeOf } from "../../../../../../lib/interviews";
 import { clientOutdated, badRequest, roundsFor } from "../../_server";
+import { logApplicationEvent } from "../../../../../../lib/applicationHistory";
 
 // Final step: candidate passed the last level -> application becomes "selected".
 // Body: { hiringTerms } (may be empty). If already hired, only the terms are updated.
 export async function POST(req, { params }) {
-  const { error } = await requireModule("interviews");
+  const { error, session } = await requireModule("interviews");
   if (error) return error;
   const outdated = clientOutdated();
   if (outdated) return outdated;
@@ -32,15 +33,23 @@ export async function POST(req, { params }) {
     return NextResponse.json(updated);
   }
 
-  const rounds = await roundsFor(applicationId);
-  const latest = rounds[rounds.length - 1];
-  if (!latest || latest.status !== "passed") {
-    return badRequest("The latest level must be passed before hiring.");
+  const live = liveRounds(await roundsFor(applicationId));
+  const latest = live[live.length - 1];
+  if (!latest || latest.status !== "passed" || roundTypeOf(latest) !== "management") {
+    return badRequest("The candidate can be hired after the Management Round decision is “Selected”.");
   }
 
   const updated = await prisma.jobApplication.update({
     where: { id: applicationId },
     data: { status: "selected", hiringTerms, hiredAt: new Date() },
+  });
+  await logApplicationEvent({
+    applicationId,
+    type: "hired",
+    from: application.status,
+    to: "selected",
+    remarks: hiringTerms,
+    session,
   });
   return NextResponse.json(updated);
 }

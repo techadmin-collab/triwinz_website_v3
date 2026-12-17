@@ -13,7 +13,14 @@ import {
   Typography,
 } from "@mui/material";
 import { BRAND } from "../../../lib/brand";
-import { needsReason, reasonLabel, reasonPlaceholder } from "../../../lib/applicationStatus";
+import {
+  REJECTION_REASONS,
+  defaultReasonCode,
+  needsReason,
+  needsReasonCode,
+  reasonLabel,
+  reasonPlaceholder,
+} from "../../../lib/applicationStatus";
 
 function fileKind(fileName = "", url = "") {
   const value = `${fileName} ${url}`.toLowerCase();
@@ -33,8 +40,8 @@ function previewUrl(url, kind) {
 
 /**
  * Optional status control: pass `statusOptions` ([{ value, label }]) and
- * `onStatusSave(nextStatus, reason)` (async, throws on failure); `resume.status` is the current
- * status and `resume.statusReason` its reason (Reviewed / On hold / Marked for rejection need one).
+ * `onStatusSave(nextStatus, reason, reasonCode)` (async, throws on failure); `resume.status` is the
+ * current status, `resume.statusReason` / `resume.statusReasonCode` its note and reason.
  */
 export default function ResumePreviewDialog({ open, resume, onClose, statusOptions, onStatusSave }) {
   const kind = fileKind(resume?.fileName, resume?.url);
@@ -45,25 +52,39 @@ export default function ResumePreviewDialog({ open, resume, onClose, statusOptio
   const [saving, setSaving] = useState(false);
   const [reason, setReason] = useState(resume?.statusReason || "");
   const [savedReason, setSavedReason] = useState(resume?.statusReason || "");
+  const [reasonCode, setReasonCode] = useState(resume?.statusReasonCode || "");
+  const [savedReasonCode, setSavedReasonCode] = useState(resume?.statusReasonCode || "");
 
   useEffect(() => {
     setStatus(resume?.status || "");
     setSavedStatus(resume?.status || "");
     setReason(resume?.statusReason || "");
     setSavedReason(resume?.statusReason || "");
+    setReasonCode(resume?.statusReasonCode || "");
+    setSavedReasonCode(resume?.statusReasonCode || "");
   }, [resume]);
 
   const askReason = showStatus && needsReason(status);
+  const askCode = showStatus && needsReasonCode(status);
   const changed =
-    showStatus && (status !== savedStatus || (askReason && reason.trim() !== savedReason.trim()));
-  const missingReason = askReason && !reason.trim();
+    showStatus &&
+    (status !== savedStatus ||
+      (askReason && reason.trim() !== savedReason.trim()) ||
+      (askCode && reasonCode !== savedReasonCode));
+  const missingReason = (askReason && !reason.trim()) || (askCode && !reasonCode);
+
+  function changeStatus(value) {
+    setStatus(value);
+    if (!reasonCode && defaultReasonCode(value)) setReasonCode(defaultReasonCode(value));
+  }
 
   async function saveStatus() {
     setSaving(true);
     try {
-      await onStatusSave(status, reason.trim());
+      await onStatusSave(status, reason.trim(), askCode ? reasonCode : "");
       setSavedStatus(status);
       setSavedReason(reason.trim());
+      setSavedReasonCode(askCode ? reasonCode : "");
     } catch {
       // the page shows the error
     } finally {
@@ -124,7 +145,7 @@ export default function ResumePreviewDialog({ open, resume, onClose, statusOptio
                 size="small"
                 label="Status"
                 value={status}
-                onChange={(e) => setStatus(e.target.value)}
+                onChange={(e) => changeStatus(e.target.value)}
                 disabled={saving}
                 sx={{ minWidth: 170, flex: { xs: 1, sm: "none" } }}
               >
@@ -149,6 +170,24 @@ export default function ResumePreviewDialog({ open, resume, onClose, statusOptio
                 {saving ? "Saving..." : "Update"}
               </Button>
             </Box>
+            {askCode ? (
+              <TextField
+                select
+                size="small"
+                required
+                label="Reason"
+                value={reasonCode}
+                onChange={(e) => setReasonCode(e.target.value)}
+                disabled={saving}
+                sx={{ mt: 1, width: { xs: "100%", sm: 340 }, display: "block", "& .MuiInputBase-root": { width: "100%" } }}
+              >
+                {REJECTION_REASONS.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : null}
             {askReason ? (
               <TextField
                 size="small"

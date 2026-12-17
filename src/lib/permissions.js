@@ -27,7 +27,7 @@ export const ADMIN_MODULES = [
     key: "applications",
     label: "Applications",
     href: "/admin/applications",
-    pathPrefixes: ["/admin/applications", "/admin/shortlisted"],
+    pathPrefixes: ["/admin/applications", "/admin/shortlisted", "/admin/pipeline"],
   },
   {
     key: "interviews",
@@ -99,7 +99,8 @@ export function getModuleKeyForPath(pathname) {
   if (pathname.startsWith("/admin/jobs")) return "jobs";
   if (
     pathname.startsWith("/admin/applications") ||
-    pathname.startsWith("/admin/shortlisted")
+    pathname.startsWith("/admin/shortlisted") ||
+    pathname.startsWith("/admin/pipeline")
   ) {
     return "applications";
   }

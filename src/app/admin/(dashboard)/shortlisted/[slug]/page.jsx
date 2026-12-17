@@ -41,7 +41,13 @@ import ResumePreviewDialog from "../../../components/ResumePreviewDialog";
 import AdminPageHeader from "../../../components/AdminPageHeader";
 import StageChip from "../../../components/interviews/StageChip";
 import { BRAND } from "../../../../../lib/brand";
-import { needsReason } from "../../../../../lib/applicationStatus";
+import {
+  APPLICATION_STATUSES as CV_STATUSES,
+  defaultReasonCode,
+  needsReason,
+  needsReasonCode,
+  reasonCodeLabel,
+} from "../../../../../lib/applicationStatus";
 import { truncateText } from "../../../../../lib/resumeFile";
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20];
@@ -67,22 +73,14 @@ const dataTextSx = {
   color: "#374151",
 };
 
-const APPLICATION_STATUSES = [
-  { value: "new", label: "New" },
-  { value: "reviewed", label: "Reviewed" },
-  { value: "next_step", label: "Next step" },
-  { value: "shortlisted", label: "Shortlisted" },
-  { value: "on_hold", label: "On hold" },
-  { value: "marked_for_rejection", label: "Marked for rejection" },
-  { value: "rejected", label: "Rejected" },
-  { value: "selected", label: "Selected" },
-];
+const APPLICATION_STATUSES = CV_STATUSES;
 
 function StatusReason({ row }) {
-  if (!needsReason(row.status) || !row.statusReason) return null;
+  if (!needsReason(normalizeStatus(row.status)) || !row.statusReason) return null;
   const by = row.statusReasonBy ? ` (${row.statusReasonBy})` : "";
+  const code = row.statusReasonCode ? `${reasonCodeLabel(row.statusReasonCode)} · ` : "";
   return (
-    <Tooltip title={`${row.statusReason}${by}`}>
+    <Tooltip title={`${code}${row.statusReason}${by}`}>
       <Typography
         sx={{
           mt: 0.25,
@@ -94,6 +92,7 @@ function StatusReason({ row }) {
           whiteSpace: "nowrap",
         }}
       >
+        {code}
         {row.statusReason}
       </Typography>
     </Tooltip>
@@ -102,6 +101,8 @@ function StatusReason({ row }) {
 
 function normalizeStatus(status) {
   if (status === "archived") return "rejected";
+  if (status === "next_step") return "further_evaluation"; // older records
+  if (status === "duplication") return "rejected"; // older records (status removed)
   return APPLICATION_STATUSES.some((item) => item.value === status)
     ? status
     : "new";
@@ -131,6 +132,7 @@ export default function ShortlistedJobApplicationsPage() {
   const [editStatusValue, setEditStatusValue] = useState("shortlisted");
   const [savingApplication, setSavingApplication] = useState(false);
   const [editReasonValue, setEditReasonValue] = useState("");
+  const [editReasonCode, setEditReasonCode] = useState("");
   const [canReject, setCanReject] = useState(false); // admins only
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -211,9 +213,11 @@ export default function ShortlistedJobApplicationsPage() {
       referralSource: row.referralSource || "",
       status: normalizeStatus(row.status),
       statusReason: row.statusReason || "",
+      statusReasonCode: row.statusReasonCode || "",
     });
     setEditReferralValue(row.referralSource || "");
-    setEditReasonValue(needsReason(row.status) ? row.statusReason || "" : "");
+    setEditReasonValue(needsReason(normalizeStatus(row.status)) ? row.statusReason || "" : "");
+    setEditReasonCode(needsReasonCode(normalizeStatus(row.status)) ? row.statusReasonCode || "" : "");
     setEditStatusValue(normalizeStatus(row.status));
   }
 
@@ -233,17 +237,28 @@ export default function ShortlistedJobApplicationsPage() {
       payload.status = nextStatus;
     }
     const reason = editReasonValue.trim();
-    const reasonChanged = reason !== (applicationEdit.statusReason || "").trim();
+    const code = needsReasonCode(nextStatus) ? editReasonCode : "";
+    const reasonChanged =
+      reason !== (applicationEdit.statusReason || "").trim() ||
+      code !== (needsReasonCode(prevStatus) ? applicationEdit.statusReasonCode || "" : "");
     if (needsReason(nextStatus) && (nextStatus !== prevStatus || reasonChanged)) {
+      const label = getStatusLabel(nextStatus);
+      if (needsReasonCode(nextStatus) && !code) {
+        toast.error(`Please choose a reason for “${label}”`);
+        return;
+      }
       if (!reason) {
         toast.error(
-          nextStatus === "next_step"
-            ? "Please write the next step for HR"
-            : `Please give a reason for “${getStatusLabel(nextStatus)}”`,
+          needsReasonCode(nextStatus)
+            ? `Please add remarks for “${label}”`
+            : nextStatus === "further_evaluation"
+              ? "Please write what should happen next"
+              : `Please add a note for “${label}”`,
         );
         return;
       }
       payload.statusReason = reason;
+      if (code) payload.statusReasonCode = code;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -273,13 +288,19 @@ export default function ShortlistedJobApplicationsPage() {
     }
   }
 
-  async function saveResumeStatus(nextStatus, reason) {
+  async function saveResumeStatus(nextStatus, reason, reasonCode) {
     if (!resumeView?.id) return;
     const res = await fetch(`/api/admin/applications/${resumeView.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        needsReason(nextStatus) ? { status: nextStatus, statusReason: reason } : { status: nextStatus },
+        needsReason(nextStatus)
+          ? {
+              status: nextStatus,
+              statusReason: reason,
+              ...(needsReasonCode(nextStatus) ? { statusReasonCode: reasonCode } : {}),
+            }
+          : { status: nextStatus },
       ),
     });
     if (!res.ok) {
@@ -500,6 +521,7 @@ export default function ShortlistedJobApplicationsPage() {
                                 id: row.id,
                                 status: normalizeStatus(row.status),
                                 statusReason: row.statusReason || "",
+                                statusReasonCode: row.statusReasonCode || "",
                                 url: row.resumeUrl,
                                 fileName: row.resumeFileName,
                                 fullName: row.fullName,
@@ -742,9 +764,14 @@ export default function ShortlistedJobApplicationsPage() {
         statusOptions={statusOptionsFor(applicationEdit?.status)}
         reason={editReasonValue}
         onReasonChange={setEditReasonValue}
+        reasonCode={editReasonCode}
+        onReasonCodeChange={setEditReasonCode}
         saving={savingApplication}
         onReferralSourceChange={setEditReferralValue}
-        onStatusChange={setEditStatusValue}
+        onStatusChange={(value) => {
+          setEditStatusValue(value);
+          if (!editReasonCode && defaultReasonCode(value)) setEditReasonCode(defaultReasonCode(value));
+        }}
         onClose={() => {
           if (!savingApplication) setApplicationEdit(null);
         }}

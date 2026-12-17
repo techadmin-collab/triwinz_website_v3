@@ -1,20 +1,18 @@
+import { STATUS_VALUES } from "./applicationStatus";
+import { PIPELINE_STAGES, PIPELINE_STATES } from "./pipeline";
+
+const PIPELINE_VIEWS = [...PIPELINE_STAGES, ...PIPELINE_STATES].map((s) => s.key);
+
 const ALLOWED_STATUSES = [
-  "new",
-  "reviewed",
-  "next_step", // technical review done: note tells HR what to do next
-  "shortlisted",
+  ...STATUS_VALUES,
   "interviewing", // not stored: open applications that have an interview level
-  "on_hold",
-  "marked_for_rejection",
-  "rejected",
-  "selected",
 ];
 const ALLOWED_PAGE_SIZES = [5, 10, 20];
 
 // Hired, rejected or marked for rejection: these stay in their own tabs even when the
 // candidate had interviews
-export const CLOSED_STATUSES = ["rejected", "archived", "selected", "marked_for_rejection"];
-const OPEN_STATUSES = ["new", "reviewed", "next_step", "shortlisted", "on_hold"];
+export const CLOSED_STATUSES = ["rejected", "archived", "selected", "marked_for_rejection", "duplication", "withdrawn"];
+const OPEN_STATUSES = ["new", "under_review", "reviewed", "further_evaluation", "shortlisted", "on_hold"];
 
 const ALLOWED_SORTS = {
   newest: { createdAt: "desc" },
@@ -131,6 +129,7 @@ export function parseApplicationsQuery(searchParams) {
   const dateFrom = searchParams.get("dateFrom") || "";
   const dateTo = searchParams.get("dateTo") || "";
   const withInterviews = searchParams.get("withInterviews") === "1";
+  const stage = searchParams.get("stage") || "";
   const requestedSort = searchParams.get("sort") || DEFAULT_SORT;
   const sort = ALLOWED_SORTS[requestedSort] ? requestedSort : DEFAULT_SORT;
 
@@ -146,6 +145,7 @@ export function parseApplicationsQuery(searchParams) {
       dateFrom: isValidDateString(dateFrom) ? dateFrom : "",
       dateTo: isValidDateString(dateTo) ? dateTo : "",
       withInterviews,
+      stage: PIPELINE_VIEWS.includes(stage) ? stage : "", // pipeline stage or state
     },
   };
 }

@@ -102,6 +102,7 @@ export async function GET(_req, { params }) {
         id: round.id,
         level: round.level,
         title: round.title,
+        roundType: round.roundType || null,
         status: round.status,
         scheduledAt: round.scheduledAt,
         mode: round.mode,

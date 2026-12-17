@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma";
 import { requireModule } from "../../../../lib/requireAdmin";
-import { getStage } from "../../../../lib/interviews";
+import { getStage, liveRounds } from "../../../../lib/interviews";
 import { clientOutdated } from "./_server";
 
 // Everyone in the hiring process: shortlisted candidates + anyone with interview levels
@@ -40,7 +40,8 @@ export async function GET() {
 
   const items = applications.map((app) => {
     const appRounds = byApp.get(app.id) || [];
-    const latest = appRounds[appRounds.length - 1] || null;
+    const live = liveRounds(appRounds);
+    const latest = live[live.length - 1] || appRounds[appRounds.length - 1] || null;
     return {
       ...app,
       levels: appRounds.length,
@@ -49,6 +50,9 @@ export async function GET() {
         id: latest.id,
         level: latest.level,
         title: latest.title,
+        roundType: latest.roundType || null,
+        completedAt: latest.completedAt || null,
+        rescheduleCount: latest.rescheduleCount || 0,
         status: latest.status,
         scheduledAt: latest.scheduledAt,
         mode: latest.mode,

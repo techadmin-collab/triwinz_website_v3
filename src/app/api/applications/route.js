@@ -4,6 +4,7 @@ import { prisma } from "../../../lib/prisma";
 import { checkRecaptcha } from "../../../lib/recaptcha";
 import { reportIssue } from "../../../lib/reportIssue";
 import { uploadRawFile } from "../../../lib/cloudinary";
+import { logApplicationEvent } from "../../../lib/applicationHistory";
 import {
   getResumeFileNameError,
   RESUME_FILENAME_ERROR,
@@ -20,6 +21,48 @@ const ALLOWED_TYPES = [
 
 const MAX_BYTES = 512 * 1024; // 512KB
 const MAX_REFERRAL_SOURCE_LENGTH = 25;
+const REAPPLY_AFTER_MONTHS = 3; // same email + same role: one application every 3 months
+
+function formatDate(date) {
+  return date.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+/**
+ * A 409 response if this email already applied for this role in the last 3 months,
+ * otherwise null. Checked before the resume is uploaded.
+ */
+async function alreadyAppliedResponse(email, jobSlug, jobTitle) {
+  if (!email || !jobSlug) return null;
+  const since = new Date();
+  since.setMonth(since.getMonth() - REAPPLY_AFTER_MONTHS);
+  const previous = await prisma.jobApplication.findFirst({
+    where: {
+      jobSlug,
+      email: { equals: email, mode: "insensitive" },
+      createdAt: { gte: since },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true, jobTitle: true },
+  });
+  if (!previous) return null;
+
+  const canApplyFrom = new Date(previous.createdAt);
+  canApplyFrom.setMonth(canApplyFrom.getMonth() + REAPPLY_AFTER_MONTHS);
+  const role = previous.jobTitle || jobTitle || "this role";
+  return NextResponse.json(
+    {
+      error: `You have already applied for ${role} on ${formatDate(previous.createdAt)}. You can apply for this role again from ${formatDate(canApplyFrom)}.`,
+      code: "ALREADY_APPLIED",
+      canApplyFrom,
+    },
+    { status: 409 },
+  );
+}
 
 function parseYesNo(value) {
   if (value === true || value === "true" || value === "yes") return true;
@@ -106,6 +149,10 @@ export async function POST(req) {
         return NextResponse.json({ error: captchaFail.error }, { status: captchaFail.status });
       }
 
+      step = "checking earlier applications";
+      const blocked = await alreadyAppliedResponse(email, jobSlug, jobTitle);
+      if (blocked) return blocked;
+
       step = "uploading the resume";
       let uploaded;
       try {
@@ -157,6 +204,10 @@ export async function POST(req) {
       if (captchaFail) {
         return NextResponse.json({ error: captchaFail.error }, { status: captchaFail.status });
       }
+
+      step = "checking earlier applications";
+      const blocked = await alreadyAppliedResponse(email, jobSlug, jobTitle);
+      if (blocked) return blocked;
     }
 
     if (!fullName || !email || !phone || !jobSlug || !jobTitle || !resumeUrl) {
@@ -191,6 +242,14 @@ export async function POST(req) {
         resumeFileName,
         status: "new",
       },
+    });
+
+    await logApplicationEvent({
+      applicationId: application.id,
+      type: "received",
+      to: "new",
+      detail: referralSource ? `Source: ${referralSource}` : null,
+      userName: `${fullName} (careers page)`,
     });
 
     step = "sending the confirmation email";

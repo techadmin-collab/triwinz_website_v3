@@ -7,6 +7,7 @@ import {
   interviewApplicationIds,
   parseApplicationsQuery,
 } from "../../../../../lib/applicationsQuery";
+import { idsInView, pipelineFor } from "../../../../../lib/pipelineServer";
 
 function escapeCsv(value) {
   const str = value == null ? "" : String(value);
@@ -53,7 +54,11 @@ export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const { sort, filters } = parseApplicationsQuery(searchParams);
   const interviewAppIds = await interviewApplicationIds(prisma);
-  const where = buildApplicationsWhere({ ...filters, interviewAppIds });
+  let where = buildApplicationsWhere({ ...filters, interviewAppIds });
+  if (filters.stage) {
+    const pipeline = await pipelineFor(prisma, buildApplicationsWhere({ ...filters, status: "", interviewAppIds }));
+    where = { AND: [where, { id: { in: idsInView(pipeline.byId, filters.stage) } }] };
+  }
   const orderBy = buildApplicationsOrderBy(sort);
 
   const items = await prisma.jobApplication.findMany({

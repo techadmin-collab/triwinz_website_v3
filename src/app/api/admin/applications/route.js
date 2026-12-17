@@ -10,6 +10,7 @@ import {
   parseApplicationsQuery,
 } from "../../../../lib/applicationsQuery";
 import { isAdminSession } from "../../../../lib/permissions";
+import { idsInView, pipelineFor } from "../../../../lib/pipelineServer";
 
 export async function GET(req) {
   const { error, session } = await requireModule("applications");
@@ -19,11 +20,17 @@ export async function GET(req) {
   const { page: requestedPage, pageSize, sort, filters } =
     parseApplicationsQuery(searchParams);
   const interviewAppIds = await interviewApplicationIds(prisma);
-  const where = buildApplicationsWhere({ ...filters, interviewAppIds });
   const orderBy = buildApplicationsOrderBy(sort);
 
-  // counts for the status tabs: same filters, any status
-  const allStatusesWhere = buildApplicationsWhere({ ...filters, status: "", interviewAppIds });
+  // Pipeline counts: same filters (job, source, dates, search), any status and stage
+  const baseWhere = buildApplicationsWhere({ ...filters, status: "", interviewAppIds });
+  const pipeline = await pipelineFor(prisma, baseWhere);
+  const stageClause = filters.stage ? { id: { in: idsInView(pipeline.byId, filters.stage) } } : null;
+  const withStage = (w) => (stageClause ? { AND: [w, stageClause] } : w);
+
+  const where = withStage(buildApplicationsWhere({ ...filters, interviewAppIds }));
+  // counts for the status tabs: same filters and stage, any status
+  const allStatusesWhere = withStage(baseWhere);
 
   const [total, newCount, jobOptions, referralSourceRows, statusGroups, interviewGroups] = await Promise.all([
     prisma.jobApplication.count({ where }),
@@ -97,6 +104,8 @@ export async function GET(req) {
   ).map((item) => ({
     ...item,
     inInterview: !CLOSED_STATUSES.includes(item.status) && inInterview.has(item.id),
+    stage: pipeline.byId.get(item.id)?.stage || null,
+    state: pipeline.byId.get(item.id)?.state || null,
   }));
 
   return NextResponse.json({
@@ -105,6 +114,7 @@ export async function GET(req) {
     newCount,
     statusCounts,
     canReject: isAdminSession(session), // staff can't choose "Rejected"
+    pipelineCounts: pipeline.counts,
     jobOptions,
     referralSourceOptions: referralSourceRows
       .map((row) => row.referralSource)

@@ -23,7 +23,8 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddIcon from "@mui/icons-material/Add";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EventBusyOutlinedIcon from "@mui/icons-material/EventBusyOutlined";
+import TaskAltIcon from "@mui/icons-material/TaskAlt";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import EventOutlinedIcon from "@mui/icons-material/EventOutlined";
 import VideocamOutlinedIcon from "@mui/icons-material/VideocamOutlined";
@@ -34,19 +35,33 @@ import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
 import EmojiEventsOutlinedIcon from "@mui/icons-material/EmojiEventsOutlined";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import { toast } from "react-hot-toast";
-import ConfirmDeleteDialog from "../../../components/ConfirmDeleteDialog";
 import ResumePreviewDialog from "../../../components/ResumePreviewDialog";
 import RoundDialog from "../../../components/interviews/RoundDialog";
 import ResultDialog from "../../../components/interviews/ResultDialog";
+import CancelInterviewDialog from "../../../components/interviews/CancelInterviewDialog";
+import HrScreeningCard from "../../../components/interviews/HrScreeningCard";
+import OfferCard from "../../../components/interviews/OfferCard";
 import StageChip from "../../../components/interviews/StageChip";
 import PanelFeedbackList from "../../../components/interviews/PanelFeedbackList";
 import InterviewChecklist from "../../../components/interviews/InterviewChecklist";
 import InterviewNotes from "../../../components/interviews/InterviewNotes";
+import ApplicationHistoryDialog from "../../../components/ApplicationHistoryDialog";
+import HistoryIcon from "@mui/icons-material/History";
 import {
+  CANCEL_REASONS,
+  RESCHEDULE_REASONS,
+  decisionLabel,
   formatDateTime,
+  formatIST,
+  interviewStatusOf,
   levelLabel,
+  liveRounds,
   modeLabel,
+  nextRoundType,
+  reasonText,
+  roundShort,
   roundStatusMeta,
+  roundTypeMeta,
 } from "../../../../../lib/interviews";
 import { brandButtonSx, BRAND } from "../../../../../lib/brand";
 
@@ -71,8 +86,8 @@ export default function CandidateInterviewsPage() {
   const [loading, setLoading] = useState(true);
   const [roundDialog, setRoundDialog] = useState(null); // { level, round? }
   const [resultRound, setResultRound] = useState(null);
-  const [deleteRound, setDeleteRound] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  const [cancelRound, setCancelRound] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [hiring, setHiring] = useState(false);
   const [hireDialog, setHireDialog] = useState(null); // { editing: bool }
   const [hiringTerms, setHiringTerms] = useState("");
@@ -112,12 +127,18 @@ export default function CandidateInterviewsPage() {
     );
   }
 
-  const { application, rounds, interviewers, stage } = data;
-  const latest = rounds[rounds.length - 1] || null;
-  const closed = application.status === "selected" || application.status === "rejected";
-  const canAddLevel = !closed && (!latest || latest.status === "passed");
-  const canHire = !closed && latest?.status === "passed";
-  const nextLevel = (latest?.level || 0) + 1;
+  const { application, rounds, interviewers, stage, screening, canReject, offer } = data;
+  const live = liveRounds(rounds);
+  const latest = live[live.length - 1] || null; // latest round that wasn't cancelled
+  const lastRound = rounds[rounds.length - 1] || null;
+  const closed = ["selected", "rejected", "archived", "duplication"].includes(application.status);
+  // HR screening -> Technical Round 1 -> Technical Round 2 (offline) -> Management Round
+  const nextType = nextRoundType(rounds); // round type | null (all done) | false (no decision yet)
+  const screeningShortlisted = screening?.decision === "shortlisted";
+  const canAddLevel = !closed && Boolean(nextType) && (live.length > 0 || screeningShortlisted);
+  const canHire = !closed && nextType === null;
+  const nextLevel = (lastRound?.level || 0) + 1;
+  const nextMeta = roundTypeMeta(nextType || "");
 
   // e.g. "Emails sent to the candidate and 2 panel members" / what didn't go out
   function showEmailSummary(emails) {
@@ -156,7 +177,11 @@ export default function CandidateInterviewsPage() {
       return false;
     }
     const saved = await res.json().catch(() => ({}));
-    toast.success(editing ? "Level updated" : `Level ${roundDialog.level} scheduled`);
+    toast.success(
+      editing
+        ? "Interview updated"
+        : `${roundTypeMeta(roundDialog.roundType)?.label || `Level ${roundDialog.level}`} scheduled`,
+    );
     showEmailSummary(saved.emails);
     load();
     return true;
@@ -173,7 +198,23 @@ export default function CandidateInterviewsPage() {
       toast.error(body.error || "Save failed");
       return false;
     }
-    toast.success("Result saved");
+    toast.success("Decision saved");
+    load();
+    return true;
+  }
+
+  async function updateRound(round, payload, message) {
+    const res = await fetch(`/api/admin/interviews/rounds/${round.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error || "Save failed");
+      return false;
+    }
+    toast.success(message);
     load();
     return true;
   }
@@ -203,19 +244,7 @@ export default function CandidateInterviewsPage() {
     load();
   }
 
-  async function confirmDeleteRound() {
-    setDeleting(true);
-    const res = await fetch(`/api/admin/interviews/rounds/${deleteRound.id}`, { method: "DELETE" });
-    setDeleting(false);
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error || "Delete failed");
-      return;
-    }
-    toast.success("Level removed");
-    setDeleteRound(null);
-    load();
-  }
+
 
   return (
     <Box sx={{ maxWidth: 980, mx: "auto" }}>
@@ -254,6 +283,9 @@ export default function CandidateInterviewsPage() {
             </Box>
           </Box>
           <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+            <Button startIcon={<HistoryIcon />} onClick={() => setHistoryOpen(true)} sx={outlineBtn}>
+              History
+            </Button>
             {application.resumeUrl ? (
               <Button
                 startIcon={<DescriptionOutlinedIcon />}
@@ -274,8 +306,17 @@ export default function CandidateInterviewsPage() {
         </Box>
       </Paper>
 
-      {/* Levels */}
-      <Typography sx={{ fontWeight: 800, color: "#111", mb: 1.5 }}>Interview levels</Typography>
+      {/* HR telephonic screening (before Technical Round 1) */}
+      <HrScreeningCard
+        applicationId={applicationId}
+        screening={screening}
+        decisionLocked={live.length > 0}
+        canReject={canReject}
+        onSaved={() => load()}
+      />
+
+      {/* Rounds */}
+      <Typography sx={{ fontWeight: 800, color: "#111", mb: 1.5 }}>Interview rounds</Typography>
 
       {rounds.length === 0 ? (
         <Paper
@@ -285,17 +326,21 @@ export default function CandidateInterviewsPage() {
           <EventOutlinedIcon sx={{ color: BRAND.primary, fontSize: 32, mb: 1 }} />
           <Typography sx={{ fontWeight: 700, color: "#111", mb: 0.5 }}>No interviews yet</Typography>
           <Typography sx={{ color: "#6b7280", fontSize: "0.9rem", mb: 2.5 }}>
-            Schedule Level 1 and assign one or more interviewers.
+            {closed
+              ? "This candidate is no longer in the interview process."
+              : screeningShortlisted
+                ? "The HR screening is Shortlisted. Schedule Technical Round 1 and assign the interviewers."
+                : "Complete the HR telephonic screening above. Technical Round 1 can be scheduled once its decision is Shortlisted."}
           </Typography>
           {canAddLevel ? (
             <Button
               startIcon={<AddIcon />}
               variant="contained"
               disableElevation
-              onClick={() => setRoundDialog({ level: 1 })}
+              onClick={() => setRoundDialog({ level: nextLevel, roundType: nextType })}
               sx={{ ...brandButtonSx, fontWeight: 700, px: 2.5 }}
             >
-              Schedule Level 1
+              Schedule {nextMeta?.label}
             </Button>
           ) : null}
         </Paper>
@@ -303,7 +348,12 @@ export default function CandidateInterviewsPage() {
         <Box sx={{ position: "relative", mb: 3 }}>
           {rounds.map((round, index) => {
             const meta = roundStatusMeta(round.status);
-            const isLatest = index === rounds.length - 1;
+            const isLatest = latest?.id === round.id;
+            const isLast = index === rounds.length - 1;
+            const status = interviewStatusOf(round);
+            const decision = decisionLabel(round);
+            const upcoming = round.status === "scheduled" && !round.completedAt;
+            const started = round.scheduledAt && new Date(round.scheduledAt) <= new Date();
             return (
               <Box key={round.id} sx={{ display: "flex", gap: { xs: 1.5, sm: 2 } }}>
                 {/* timeline marker */}
@@ -322,9 +372,9 @@ export default function CandidateInterviewsPage() {
                       border: `2px solid ${meta.border}`,
                     }}
                   >
-                    L{round.level}
+                    {roundShort(round)}
                   </Box>
-                  {!isLatest || canAddLevel || canHire ? (
+                  {!isLast || canAddLevel || canHire ? (
                     <Box sx={{ width: 2, flex: 1, minHeight: 16, bgcolor: "#e5e7eb", my: 0.5 }} />
                   ) : null}
                 </Box>
@@ -345,20 +395,25 @@ export default function CandidateInterviewsPage() {
                   <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                       <Typography sx={{ fontWeight: 800, color: "#111" }}>{levelLabel(round)}</Typography>
-                      <StageChip label={meta.label} color={meta.color} bg={meta.bg} size="sm" />
+                      <StageChip label={status.label} color={status.color} bg={status.bg} size="sm" />
+                      {decision ? (
+                        <StageChip label={decision} color={meta.color} bg={meta.bg} size="sm" />
+                      ) : status.key === "completed" ? (
+                        <StageChip label="Decision pending" color="#B45309" bg="#FEF3C7" size="sm" />
+                      ) : null}
                     </Box>
                     <Stack direction="row" spacing={0.5}>
-                      {!closed || isLatest ? (
-                        <Tooltip title="Edit details">
+                      {round.status !== "cancelled" && (!closed || isLatest) ? (
+                        <Tooltip title={upcoming ? "Edit or reschedule" : "Edit details"}>
                           <IconButton size="small" onClick={() => setRoundDialog({ level: round.level, round })}>
                             <EditOutlinedIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
                       ) : null}
-                      {isLatest ? (
-                        <Tooltip title="Remove this level">
-                          <IconButton size="small" onClick={() => setDeleteRound(round)} sx={{ color: "#dc2626" }}>
-                            <DeleteOutlineIcon fontSize="small" />
+                      {upcoming ? (
+                        <Tooltip title="Cancel interview">
+                          <IconButton size="small" onClick={() => setCancelRound(round)} sx={{ color: "#dc2626" }}>
+                            <EventBusyOutlinedIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
                       ) : null}
@@ -413,6 +468,44 @@ export default function CandidateInterviewsPage() {
                     ) : null}
                   </Stack>
 
+                  {round.status === "cancelled" ? (
+                    <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 1.5, bgcolor: "#FEF2F2", border: "1px solid #FECACA" }}>
+                      <Typography sx={{ fontWeight: 800, fontSize: "0.84rem", color: "#B91C1C" }}>
+                        Cancelled{round.cancelReason ? `: ${reasonText(CANCEL_REASONS, round.cancelReason)}` : ""}
+                      </Typography>
+                      {round.cancelRemarks ? (
+                        <Typography sx={{ fontSize: "0.84rem", color: "#374151", whiteSpace: "pre-line" }}>{round.cancelRemarks}</Typography>
+                      ) : null}
+                      <Typography sx={{ fontSize: "0.72rem", color: "#9ca3af", mt: 0.25 }}>
+                        {[round.cancelledBy, round.cancelledAt ? new Date(round.cancelledAt).toLocaleString() : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Typography>
+                    </Box>
+                  ) : null}
+
+                  {round.reschedules?.length ? (
+                    <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 1.5, bgcolor: "#FFFBEB", border: "1px solid #FDE68A" }}>
+                      <Typography sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#92400E", mb: 0.5 }}>
+                        Rescheduled {round.reschedules.length} time{round.reschedules.length === 1 ? "" : "s"}
+                      </Typography>
+                      <Stack spacing={0.75}>
+                        {round.reschedules.map((r) => (
+                          <Box key={r.id}>
+                            <Typography sx={{ fontSize: "0.8rem", color: "#374151" }}>
+                              {r.fromAt ? formatIST(r.fromAt) : "No date"} → {r.toAt ? formatIST(r.toAt) : "No date"}
+                            </Typography>
+                            <Typography sx={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                              {reasonText(RESCHEDULE_REASONS, r.reason)}
+                              {r.remarks ? ` · ${r.remarks}` : ""}
+                              {r.changedBy ? ` · by ${r.changedBy}` : ""} · {new Date(r.createdAt).toLocaleDateString()}
+                            </Typography>
+                          </Box>
+                        ))}
+                      </Stack>
+                    </Box>
+                  ) : null}
+
                   <InterviewChecklist
                     apiBase={`/api/admin/interviews/rounds/${round.id}/checklist`}
                     initialItems={round.checklist}
@@ -430,7 +523,7 @@ export default function CandidateInterviewsPage() {
                     <Box sx={{ mt: 1.75, p: 1.5, borderRadius: 1.5, bgcolor: meta.bg }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: round.feedback ? 0.75 : 0 }}>
                         <Typography sx={{ fontWeight: 800, color: meta.color, fontSize: "0.85rem" }}>
-                          {meta.label}
+                          {decision || meta.label}
                         </Typography>
                         {round.rating ? <Rating value={round.rating} readOnly size="small" /> : null}
                         {round.decidedAt ? (
@@ -448,13 +541,20 @@ export default function CandidateInterviewsPage() {
                   ) : null}
 
                   {isLatest && application.status !== "selected" ? (
-                    <Button
-                      startIcon={<FactCheckOutlinedIcon />}
-                      onClick={() => setResultRound(round)}
-                      sx={{ ...outlineBtn, mt: 1.75 }}
-                    >
-                      {round.status === "scheduled" ? "Record result" : "Change result"}
-                    </Button>
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1.75 }}>
+                      <Button startIcon={<FactCheckOutlinedIcon />} onClick={() => setResultRound(round)} sx={outlineBtn}>
+                        {round.status === "scheduled" ? "Record decision" : "Change decision"}
+                      </Button>
+                      {upcoming && started ? (
+                        <Button
+                          startIcon={<TaskAltIcon />}
+                          onClick={() => updateRound(round, { markCompleted: true }, "Marked as completed")}
+                          sx={{ ...outlineBtn, color: "#374151", borderColor: "#d1d5db" }}
+                        >
+                          Mark as completed
+                        </Button>
+                      ) : null}
+                    </Stack>
                   ) : null}
                 </Paper>
               </Box>
@@ -474,72 +574,70 @@ export default function CandidateInterviewsPage() {
                 sx={{ flex: 1, p: { xs: 1.75, sm: 2.25 }, borderRadius: 2.5, border: "1px dashed rgba(29, 87, 88, 0.3)", bgcolor: "#F5FCFB" }}
               >
                 <Typography sx={{ fontWeight: 800, color: "#111", mb: 0.5 }}>
-                  Level {latest.level} passed. What’s next?
+                  {canHire
+                    ? "Management Round: Selected"
+                    : latest
+                      ? `${levelLabel(latest)}: Shortlisted. What’s next?`
+                      : `Schedule ${nextMeta?.label} again`}
                 </Typography>
                 <Typography sx={{ color: "#6b7280", fontSize: "0.86rem", mb: 1.75 }}>
-                  Move the candidate to Level {nextLevel}, or hire them if this was the final level.
+                  {canHire
+                    ? "Mark the candidate as Selected to prepare the offer."
+                    : `Schedule ${nextMeta?.label}${nextType === "tech_2" ? " (always offline, at the office)" : ""}.`}
                 </Typography>
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
-                  <Button
-                    startIcon={<AddIcon />}
-                    variant="contained"
-                    disableElevation
-                    onClick={() => setRoundDialog({ level: nextLevel })}
-                    sx={{ ...brandButtonSx, fontWeight: 700, px: 2.25 }}
-                  >
-                    Schedule Level {nextLevel}
-                  </Button>
-                  <Button
-                    startIcon={<EmojiEventsOutlinedIcon />}
-                    onClick={() => openHire(false)}
-                    disabled={hiring}
-                    sx={{ ...outlineBtn, color: "#047857", borderColor: "#6EE7B7", "&:hover": { bgcolor: "#ECFDF5" } }}
-                  >
-                    {hiring ? "Saving..." : "Hire candidate"}
-                  </Button>
+                  {canAddLevel ? (
+                    <Button
+                      startIcon={<AddIcon />}
+                      variant="contained"
+                      disableElevation
+                      onClick={() => setRoundDialog({ level: nextLevel, roundType: nextType })}
+                      sx={{ ...brandButtonSx, fontWeight: 700, px: 2.25 }}
+                    >
+                      Schedule {nextMeta?.label}
+                    </Button>
+                  ) : null}
+                  {canHire ? (
+                    <Button
+                      startIcon={<EmojiEventsOutlinedIcon />}
+                      onClick={() => openHire(false)}
+                      disabled={hiring}
+                      sx={{ ...outlineBtn, color: "#047857", borderColor: "#6EE7B7", "&:hover": { bgcolor: "#ECFDF5" } }}
+                    >
+                      {hiring ? "Saving..." : "Mark as selected"}
+                    </Button>
+                  ) : null}
                 </Stack>
               </Paper>
             </Box>
           ) : null}
 
-          {application.status === "selected" ? (
-            <Paper elevation={0} sx={{ p: 2, ml: { xs: 6, sm: 6.5 }, borderRadius: 2.5, bgcolor: "#ECFDF5", border: "1px solid #A7F3D0" }}>
-              <Typography sx={{ fontWeight: 800, color: "#047857" }}>
-                Hired after {rounds.length} level{rounds.length === 1 ? "" : "s"}.
-              </Typography>
-              <Typography sx={{ fontSize: "0.85rem", color: "#065F46" }}>
-                {application.hiredAt
-                  ? `Hired on ${new Date(application.hiredAt).toLocaleDateString()}. `
-                  : ""}
-                The application is marked as Selected. Remove the last level to reopen the process.
-              </Typography>
-              <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 1.5, bgcolor: "#fff", border: "1px solid #A7F3D0" }}>
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 0.5 }}>
-                  <Typography sx={{ fontWeight: 800, fontSize: "0.82rem", color: "#047857", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    Hiring terms
-                  </Typography>
-                  <Button
-                    size="small"
-                    startIcon={<EditOutlinedIcon sx={{ fontSize: 16 }} />}
-                    onClick={() => openHire(true)}
-                    sx={{ textTransform: "none", fontWeight: 700, color: "#047857" }}
-                  >
-                    {application.hiringTerms ? "Edit" : "Add"}
-                  </Button>
-                </Box>
-                <Typography sx={{ fontSize: "0.88rem", color: application.hiringTerms ? "#374151" : "#9ca3af", whiteSpace: "pre-line" }}>
-                  {application.hiringTerms || "No terms added."}
-                </Typography>
-              </Box>
-            </Paper>
-          ) : null}
         </Box>
       )}
+
+      {/* Offer & joining (after the Management Round decision "Selected") */}
+      {application.status === "selected" || offer ? (
+        <OfferCard
+          applicationId={applicationId}
+          offer={offer}
+          isAdmin={canReject}
+          legacyTerms={application.hiringTerms}
+          onSaved={() => load()}
+        />
+      ) : null}
+
+      <ApplicationHistoryDialog
+        open={historyOpen}
+        applicationId={applicationId}
+        title={`${application.fullName} · ${application.jobTitle}`}
+        onClose={() => setHistoryOpen(false)}
+      />
 
       <RoundDialog
         open={Boolean(roundDialog)}
         level={roundDialog?.level}
         round={roundDialog?.round}
+        roundType={roundDialog?.roundType}
         interviewers={interviewers}
         onInterviewerCreated={addInterviewer}
         onClose={() => setRoundDialog(null)}
@@ -552,14 +650,12 @@ export default function CandidateInterviewsPage() {
         onClose={() => setResultRound(null)}
         onSubmit={submitResult}
       />
-      <ConfirmDeleteDialog
-        open={Boolean(deleteRound)}
-        title={`Remove Level ${deleteRound?.level}?`}
-        description="This level and its result will be deleted. If it rejected or completed the candidate, they go back to Shortlisted."
-        confirmLabel="Remove"
-        loading={deleting}
-        onClose={() => !deleting && setDeleteRound(null)}
-        onConfirm={confirmDeleteRound}
+      <CancelInterviewDialog
+        open={Boolean(cancelRound)}
+        round={cancelRound}
+        candidateName={application.fullName}
+        onClose={() => setCancelRound(null)}
+        onSubmit={(payload) => updateRound(cancelRound, payload, "Interview cancelled")}
       />
       <Dialog
         open={Boolean(hireDialog)}

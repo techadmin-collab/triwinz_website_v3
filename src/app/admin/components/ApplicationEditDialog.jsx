@@ -15,7 +15,13 @@ import {
   Typography,
 } from "@mui/material";
 import { BRAND } from "../../../lib/brand";
-import { needsReason, reasonLabel, reasonPlaceholder } from "../../../lib/applicationStatus";
+import {
+  REJECTION_REASONS,
+  needsReason,
+  needsReasonCode,
+  reasonLabel,
+  reasonPlaceholder,
+} from "../../../lib/applicationStatus";
 
 export default function ApplicationEditDialog({
   open,
@@ -26,6 +32,8 @@ export default function ApplicationEditDialog({
   saving,
   reason = "",
   onReasonChange,
+  reasonCode = "",
+  onReasonCodeChange,
   onReferralSourceChange,
   onStatusChange,
   onClose,
@@ -109,6 +117,24 @@ export default function ApplicationEditDialog({
               ))}
             </Select>
           </Box>
+
+          {needsReasonCode(status) && onReasonCodeChange ? (
+            <TextField
+              select
+              fullWidth
+              required
+              label="Reason"
+              value={reasonCode}
+              onChange={(e) => onReasonCodeChange(e.target.value)}
+              disabled={saving}
+            >
+              {REJECTION_REASONS.map((option) => (
+                <MenuItem key={option.value} value={option.value}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          ) : null}
 
           {needsReason(status) && onReasonChange ? (
             <TextField
