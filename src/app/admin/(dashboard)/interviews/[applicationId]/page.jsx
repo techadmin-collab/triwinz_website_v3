@@ -45,7 +45,6 @@ import StageChip from "../../../components/interviews/StageChip";
 import PanelFeedbackList from "../../../components/interviews/PanelFeedbackList";
 import InterviewChecklist from "../../../components/interviews/InterviewChecklist";
 import InterviewNotes from "../../../components/interviews/InterviewNotes";
-import ApplicationHistoryDialog from "../../../components/ApplicationHistoryDialog";
 import HistoryIcon from "@mui/icons-material/History";
 import {
   CANCEL_REASONS,
@@ -87,7 +86,6 @@ export default function CandidateInterviewsPage() {
   const [roundDialog, setRoundDialog] = useState(null); // { level, round? }
   const [resultRound, setResultRound] = useState(null);
   const [cancelRound, setCancelRound] = useState(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [hiring, setHiring] = useState(false);
   const [hireDialog, setHireDialog] = useState(null); // { editing: bool }
   const [hiringTerms, setHiringTerms] = useState("");
@@ -283,8 +281,8 @@ export default function CandidateInterviewsPage() {
             </Box>
           </Box>
           <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-            <Button startIcon={<HistoryIcon />} onClick={() => setHistoryOpen(true)} sx={outlineBtn}>
-              History
+            <Button component={Link} href={`/admin/applications/${applicationId}`} startIcon={<HistoryIcon />} sx={outlineBtn}>
+              Full history
             </Button>
             {application.resumeUrl ? (
               <Button
@@ -626,12 +624,6 @@ export default function CandidateInterviewsPage() {
         />
       ) : null}
 
-      <ApplicationHistoryDialog
-        open={historyOpen}
-        applicationId={applicationId}
-        title={`${application.fullName} · ${application.jobTitle}`}
-        onClose={() => setHistoryOpen(false)}
-      />
 
       <RoundDialog
         open={Boolean(roundDialog)}

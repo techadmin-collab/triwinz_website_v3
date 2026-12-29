@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   Box,
   Button,
@@ -131,6 +131,7 @@ export default function ShortlistedJobApplicationsPage() {
   const [editReferralValue, setEditReferralValue] = useState("");
   const [editStatusValue, setEditStatusValue] = useState("shortlisted");
   const [savingApplication, setSavingApplication] = useState(false);
+  const router = useRouter();
   const [editReasonValue, setEditReasonValue] = useState("");
   const [editReasonCode, setEditReasonCode] = useState("");
   const [canReject, setCanReject] = useState(false); // admins only
@@ -434,7 +435,12 @@ export default function ShortlistedJobApplicationsPage() {
                     <TableRow
                       key={row.id}
                       hover
-                      sx={{ "&:last-child td": { borderBottom: 0 } }}
+                      onClick={(e) => {
+                        // buttons and links in the row keep their own action
+                        if (e.target.closest("button, a, input, [role='button']")) return;
+                        router.push(`/admin/applications/${row.id}`);
+                      }}
+                      sx={{ cursor: "pointer", "&:last-child td": { borderBottom: 0 } }}
                     >
                       <TableCell>
                         <Typography variant="inherit" sx={dataTextSx}>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Box,
   Button,
@@ -41,10 +41,8 @@ import { toast } from "react-hot-toast";
 import ConfirmDeleteDialog from "../../components/ConfirmDeleteDialog";
 import ApplicationEditDialog from "../../components/ApplicationEditDialog";
 import ResumePreviewDialog from "../../components/ResumePreviewDialog";
-import ApplicationHistoryDialog from "../../components/ApplicationHistoryDialog";
 import PipelineStrip from "../../components/PipelineStrip";
 import { PIPELINE_STAGES, PIPELINE_STATES, stageLabel } from "../../../../lib/pipeline";
-import HistoryIcon from "@mui/icons-material/History";
 import AdminPageHeader from "../../components/AdminPageHeader";
 import { BRAND } from "../../../../lib/brand";
 import {
@@ -192,7 +190,7 @@ export default function AdminApplicationsPage() {
   const [statusCounts, setStatusCounts] = useState({});
   const [pipelineCounts, setPipelineCounts] = useState({});
   const [stageFilter, setStageFilter] = useState(stageFromParam(searchParams.get("stage") || ""));
-  const [historyFor, setHistoryFor] = useState(null); // application whose history is open
+  const router = useRouter();
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(0);
   const [jobOptions, setJobOptions] = useState([]);
@@ -897,7 +895,12 @@ export default function AdminApplicationsPage() {
                     <TableRow
                       key={row.id}
                       hover
-                      sx={{ "&:last-child td": { borderBottom: 0 } }}
+                      onClick={(e) => {
+                        // buttons and links in the row keep their own action
+                        if (e.target.closest("button, a, input, [role='button']")) return;
+                        router.push(`/admin/applications/${row.id}`);
+                      }}
+                      sx={{ cursor: "pointer", "&:last-child td": { borderBottom: 0 } }}
                     >
                       <TableCell>
                         <Typography variant="inherit" sx={dataTextSx}>
@@ -1061,21 +1064,6 @@ export default function AdminApplicationsPage() {
                               HR screening
                             </Button>
                           ) : null}
-                          <Tooltip title="History">
-                            <IconButton
-                              aria-label="History"
-                              size="small"
-                              onClick={() => setHistoryFor(row)}
-                              sx={{
-                                border: "1px solid #e5e7eb",
-                                borderRadius: 1.5,
-                                color: "#4b5563",
-                                "&:hover": { bgcolor: "#f9fafb" },
-                              }}
-                            >
-                              <HistoryIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
                           <Tooltip title="Edit application">
                             <IconButton
                               aria-label="Edit application"
@@ -1262,12 +1250,6 @@ export default function AdminApplicationsPage() {
         onSave={saveApplicationEdit}
       />
 
-      <ApplicationHistoryDialog
-        open={Boolean(historyFor)}
-        applicationId={historyFor?.id}
-        title={historyFor ? `${historyFor.fullName} · ${historyFor.jobTitle}` : ""}
-        onClose={() => setHistoryFor(null)}
-      />
 
 
       <ResumePreviewDialog

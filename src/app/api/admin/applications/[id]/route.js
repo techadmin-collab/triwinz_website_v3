@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../../lib/prisma";
-import { requireModule } from "../../../../../lib/requireAdmin";
+import { requireAdmin, requireModule } from "../../../../../lib/requireAdmin";
 import { deleteRawFile } from "../../../../../lib/cloudinary";
 import { sendApplicationRejectedEmail } from "../../../../../lib/sendApplicationEmails";
-import { isAdminSession } from "../../../../../lib/permissions";
+import { hasModuleAccess, isAdminSession } from "../../../../../lib/permissions";
+import { applicationDetail } from "../../../../../lib/applicationTimeline";
+import { pipelineOf } from "../../../../../lib/pipeline";
+import { serializeScreening } from "../../../../../lib/hrScreening";
+import { serializeOffer } from "../../../../../lib/offers";
+import {
+  OBJECT_ID_RE,
+  decisionLabel,
+  interviewStatusOf,
+  levelLabel,
+} from "../../../../../lib/interviews";
 import {
   REJECTION_REASON_VALUES,
   STATUS_REASON_LIMIT,
@@ -13,6 +23,51 @@ import {
   statusLabel,
 } from "../../../../../lib/applicationStatus";
 import { logApplicationEvent } from "../../../../../lib/applicationHistory";
+
+// GET -> everything about one application: details, HR screening, interview rounds,
+// offer and the full history (Applications or Interviews access)
+export async function GET(_req, { params }) {
+  const { error, session } = await requireAdmin();
+  if (error) return error;
+  if (!hasModuleAccess(session, "applications") && !hasModuleAccess(session, "interviews")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const { id } = await params;
+  if (!OBJECT_ID_RE.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  const detail = await applicationDetail(id);
+  if (!detail) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const { application, rounds, screening, offer, feedback, timeline } = detail;
+
+  const { stage, state } = pipelineOf(application, rounds, screening, offer);
+  const feedbackByRound = new Map();
+  feedback.forEach((f) => feedbackByRound.set(f.roundId, (feedbackByRound.get(f.roundId) || 0) + 1));
+
+  return NextResponse.json(
+    {
+      application,
+      stage,
+      state,
+      canManageInterviews: hasModuleAccess(session, "interviews"),
+      screening: serializeScreening(screening),
+      offer: serializeOffer(offer),
+      rounds: rounds.map((r) => ({
+        id: r.id,
+        label: levelLabel(r),
+        scheduledAt: r.scheduledAt,
+        mode: r.mode,
+        location: r.location,
+        interviewerNames: r.interviewerNames,
+        interviewStatus: interviewStatusOf(r),
+        decision: decisionLabel(r),
+        status: r.status,
+        assessments: feedbackByRound.get(r.id) || 0,
+      })),
+      timeline,
+    },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
 
 export async function PATCH(req, { params }) {
   const { error, session } = await requireModule("applications");
