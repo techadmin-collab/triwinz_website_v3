@@ -5,7 +5,6 @@ import { checkRecaptcha } from "../../../lib/recaptcha";
 import { reportIssue } from "../../../lib/reportIssue";
 import { uploadRawFile } from "../../../lib/cloudinary";
 import { logApplicationEvent } from "../../../lib/applicationHistory";
-import { careerApiEnabled, careerFetch } from "../../../lib/careerApi";
 import {
   getResumeFileNameError,
   RESUME_FILENAME_ERROR,
@@ -69,57 +68,6 @@ function parseYesNo(value) {
   if (value === true || value === "true" || value === "yes") return true;
   if (value === false || value === "false" || value === "no") return false;
   return null;
-}
-
-/**
- * Career app connected: the captcha was checked here; the application (résumé upload,
- * re-apply rule, history, thank-you email) is handled by the Career app.
- */
-async function forwardToCareerApp(formData, file, context) {
-  const forward = new FormData();
-  for (const key of ["fullName", "email", "phone", "jobSlug", "coverLetter", "referralSource", "availableToJoinAndRelocate"]) {
-    const value = formData.get(key);
-    if (value !== null && value !== undefined && value !== "") forward.append(key, String(value));
-  }
-  forward.append("resume", file, file.name);
-
-  let result;
-  try {
-    result = await careerFetch("/applications", { method: "POST", body: forward });
-  } catch (error) {
-    await reportIssue({
-      source: SOURCE,
-      code: "career_api_unreachable",
-      title: "The Career app could not be reached, so the application was not saved.",
-      error,
-      context,
-    });
-    return NextResponse.json(
-      { error: "Failed to submit application. Please try again in a few minutes." },
-      { status: 502 },
-    );
-  }
-
-  const { ok, status, data } = result;
-  if (ok) return NextResponse.json({ id: data.id, jobTitle: data.jobTitle }, { status: 201 });
-
-  // Problems with the applicant's input go straight back to the form
-  if ([400, 404, 409].includes(status)) {
-    return NextResponse.json({ error: data.error, code: data.code, canApplyFrom: data.canApplyFrom }, { status });
-  }
-
-  // Anything else (bad key, company disabled, Career app error) is ours to fix
-  await reportIssue({
-    source: SOURCE,
-    code: "career_api_error",
-    title: `The Career app refused the application (HTTP ${status}${data?.code ? `, ${data.code}` : ""}).`,
-    error: data?.error || `HTTP ${status}`,
-    context,
-  });
-  return NextResponse.json(
-    { error: "Failed to submit application. Please try again in a few minutes." },
-    { status: 502 },
-  );
 }
 
 function isFileNameError(error) {
@@ -199,11 +147,6 @@ export async function POST(req) {
       });
       if (captchaFail) {
         return NextResponse.json({ error: captchaFail.error }, { status: captchaFail.status });
-      }
-
-      if (careerApiEnabled()) {
-        step = "sending the application to the Career app";
-        return await forwardToCareerApp(formData, file, context);
       }
 
       step = "checking earlier applications";

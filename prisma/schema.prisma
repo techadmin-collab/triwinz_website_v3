@@ -38,7 +38,6 @@ model CaseStudy {
 
 model Job {
   id               String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   title            String
   slug             String   @unique
   department       String
@@ -58,14 +57,12 @@ model Job {
   overallQuestions   String[] @default([]) // each gets a details answer + remarks
   published        Boolean  @default(false)
   createdAt        DateTime @default(now())
-  updatedAt        DateTime? @updatedAt // required by the Career app
 }
 
 // History of an application (audit trail): status changes, decisions, interview scheduling,
 // rescheduling, results and cancellations, with who did it and when.
 model ApplicationEvent {
   id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   applicationId String   @db.ObjectId
   type          String   // received | status | interview_scheduled | interview_rescheduled | interview_result | interview_cancelled | interview_deleted | hired
   fromValue     String?
@@ -83,7 +80,6 @@ model ApplicationEvent {
 
 model JobApplication {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   jobSlug        String
   jobTitle       String
   fullName       String
@@ -179,7 +175,6 @@ model TeamMember {
 // External interviewers (no admin login). Results are recorded by the admin team.
 model Interviewer {
   id          String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   name        String
   email       String?
   phone       String?
@@ -203,7 +198,6 @@ model Interviewer {
 // date is the calendar day (YYYY-MM-DD) and minutes are from midnight, India time (IST).
 model InterviewerSlot {
   id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   interviewerId String   @db.ObjectId
   date          String
   startMin      Int
@@ -220,7 +214,6 @@ model InterviewerSlot {
 // reason, who changed it)
 model InterviewReschedule {
   id            String    @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   roundId       String    @db.ObjectId
   applicationId String    @db.ObjectId
   fromAt        DateTime?
@@ -237,7 +230,6 @@ model InterviewReschedule {
 // Offer & joining: one per application, after the Management Round decision "Selected"
 model JobOffer {
   id                  String    @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   applicationId       String    @unique @db.ObjectId
   status              String    @default("draft") // draft (waiting for approval) | approved | released | accepted | declined | withdrawn
   offeredCtc          String?
@@ -261,7 +253,6 @@ model JobOffer {
 // HR telephonic screening: one per application, done before Technical Round 1
 model HrScreening {
   id                 String    @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   applicationId      String    @unique @db.ObjectId
   dateCalled         DateTime?
   callStatus         String?   // connected | not_reachable | busy | call_back | wrong_number | not_interested
@@ -282,7 +273,6 @@ model HrScreening {
 
 model InterviewRound {
   id               String    @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   applicationId    String    @db.ObjectId
   jobSlug          String
   level            Int
@@ -342,7 +332,6 @@ model SystemIssue {
 // The admin team still records the level's result themselves.
 model InterviewFeedback {
   id              String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   roundId         String   @db.ObjectId
   applicationId   String   @db.ObjectId
   interviewerId   String   @db.ObjectId
@@ -367,7 +356,6 @@ model InterviewFeedback {
 // members can add items; anyone on the panel can tick them.
 model InterviewChecklistItem {
   id            String    @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   roundId       String    @db.ObjectId
   applicationId String    @db.ObjectId
   text          String
@@ -389,7 +377,6 @@ model InterviewChecklistItem {
 // for the candidate's answer. Private to that panel member (not shown to anyone else).
 model InterviewerQuestion {
   id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   roundId       String   @db.ObjectId
   applicationId String   @db.ObjectId
   interviewerId String   @db.ObjectId
@@ -405,7 +392,6 @@ model InterviewerQuestion {
 
 model InterviewNote {
   id            String   @id @default(auto()) @map("_id") @db.ObjectId
-  companyId        String?  @db.ObjectId // set when stored in the Career app database
   roundId       String   @db.ObjectId
   applicationId String   @db.ObjectId
   text          String
